@@ -2,6 +2,7 @@
 /*     MADE BY @hanilr    */
 #ifndef _VN_UI_H
 #define _VN_UI_H
+
 /* ASCII ESCAPE SEQUENCE RESET CODE */
 #define vn_text_reset "\033[0m" /* Use after escape sequences. */
 
@@ -26,6 +27,14 @@
 #else
 #include <unistd.h>
 #define vn_wait(x) sleep(x)
+#endif
+
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
+
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
 #endif
 
 /* VARIATION TEXT ATTRIBUTE STRUCT */
@@ -85,7 +94,6 @@ char *vn_colorizer(char *color, char base); /* Variation color linker. */
 /* [!] Need to free after using. [!] */
 #define vn_color(color, base) (vn_colorizer(color, base))
 
-#ifdef VN_WIDGET
 /* VARIATION USER INTERFACE WIDGET STRUCTURE */
 typedef struct {
   int pos_x;  /* Horizontal position. */
@@ -113,7 +121,26 @@ void vn_progress(int value, char frame, char complete, char incomplete, VN_UI_TE
 /* POP-UP/NOTIFICATION SCREEN */
 void vn_notif(char *title, char *text, char frame_vertical, char frame_horizontal,
               VN_UI_TEXT vnt_frame, VN_UI_TEXT vnt_title, VN_UI_TEXT vnt_text, VN_UI_WIDGET vnw);
-#endif /* VN_WIDGET */
+
+/* LAYOUT OPTIONS */
+typedef enum VN_UI_LAYOUT {
+  LAYOUT_CENTER = 0,
+  LAYOUT_BOTTOM_RIGHT,
+  LAYOUT_BOTTOM_LEFT,
+  LAYOUT_TOP_RIGHT,
+  LAYOUT_TOP_LEFT,
+
+} VN_UI_LAYOUT;
+
+/* GET AREA INSIDE WIDGET */
+VN_UI_WIDGET vn_inner(VN_UI_WIDGET w);
+
+/* APPLY LAYOUT TO WIDGET */
+void vn_layout(VN_UI_WIDGET *widget, VN_UI_WIDGET parent, VN_UI_LAYOUT layout);
+
+/* GET TERMNAL HEIGHT AND WIDTH */
+VN_UI_WIDGET get_console_attribute();
+
 #endif /* SUMMARY SECTION */
 
 #ifdef VN_UI_IMPLEMENTATION
@@ -195,7 +222,6 @@ char *vn_colorizer(char *color, char base) {
   }
 } /* [!] Need to free after using. [!] */
 
-#ifdef VN_WIDGET
 /* DRAW A LINE AS HORIZONTAL OR VERTICAL */
 void vn_line(char symbol, char *format, VN_UI_TEXT vnt, VN_UI_WIDGET vnw) {
   int i;
@@ -319,6 +345,52 @@ void vn_progress(int value, char frame, char complete, char incomplete, VN_UI_TE
   }
 }
 
+/* GET AREA INSIDE WIDGET */
+VN_UI_WIDGET vn_inner(VN_UI_WIDGET w) {
+  return (VN_UI_WIDGET){.pos_x = w.pos_x + 1,
+                        .pos_y = w.pos_y + 1,
+                        .width = MAX(w.width - 2, 0),
+                        .height = MAX(w.height - 2, 0)};
+}
+
+/* APPLY LAYOUT TO WIDGET */
+void vn_layout(VN_UI_WIDGET *widget, VN_UI_WIDGET parent, VN_UI_LAYOUT layout) {
+  if (!widget) {
+    fprintf(stderr, "vn_layout: Invalid widget!\n");
+    return;
+  }
+
+  // A Child cannot be lagrer than a parent
+  widget->width = MIN(widget->width, parent.width);
+  widget->height = MIN(widget->height, parent.height);
+
+  int free_x = parent.width - widget->width;
+  int free_y = parent.height - widget->height;
+  int dx = 0, dy = 0;
+
+  switch (layout) {
+  case LAYOUT_CENTER:
+    dx = free_x / 2;
+    dy = free_y / 2;
+    break;
+  case LAYOUT_BOTTOM_RIGHT:
+    dx = free_x;
+    dy = free_y;
+    break;
+  case LAYOUT_BOTTOM_LEFT:
+    dy = free_y;
+    break;
+  case LAYOUT_TOP_RIGHT:
+    dx = free_x;
+    break;
+  case LAYOUT_TOP_LEFT:
+    break;
+  }
+
+  widget->pos_x = parent.pos_x + dx;
+  widget->pos_y = parent.pos_y + dy;
+}
+
 /* POP-UP/NOTIFICATION SCREEN */
 void vn_notif(char *title, char *text, char frame_vertical, char frame_horizontal,
               VN_UI_TEXT vnt_frame, VN_UI_TEXT vnt_title, VN_UI_TEXT vnt_text, VN_UI_WIDGET vnw) {
@@ -335,5 +407,25 @@ void vn_notif(char *title, char *text, char frame_vertical, char frame_horizonta
   vnw_changed.height = vnw.height - 3;
   vn_label(text, vnt_text, vnw_changed); /* TEXT */
 }
-#endif /* VN_WIDGET */
+
+/* GET TERMNAL HEIGHT AND WIDTH */
+VN_UI_WIDGET get_console_attribute() {
+#ifdef _WIN32
+  CONSOLE_SCREEN_BUFFER_INFO csbi;
+  GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi);
+
+  return (VN_UI_WIDGET){.pos_x = 1,
+                        .pos_y = 1,
+                        .width = csbi.srWindow.Right - csbi.srWindow.Left + 1,
+                        .height = csbi.srWindow.Bottom - csbi.srWindow.Top + 1};
+#else
+  struct winsize w;
+
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == -1)
+    return (VN_UI_WIDGET){.pos_x = 1, .pos_y = 1, .width = 80, .height = 24};
+
+  return (VN_UI_WIDGET){.pos_x = 1, .pos_y = 1, .width = w.ws_col, .height = w.ws_row};
+#endif
+}
+
 #endif /* VN_UI_IMPLEMENTATION */
