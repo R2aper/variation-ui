@@ -11,11 +11,22 @@
 #define vn_text_underline "\033[4m"     /* Text with underline. */
 #define vn_text_blink "\033[5m"         /* Blinker text. */
 #define vn_text_strikethrough "\033[9m" /* Text with strikethrough. */
+#define vn_text_inverse "\033[7m"       /* Inverse color. */
+#define vn_text_rapid_blink "\033[6m"   /* Rapid blink text. */
 
 /* ASCII ESCAPE SEQUENCE UTILITY CODES */
 #define vn_clear_screen "\033[2J\033[H" /* Screen clear. */
 #define vn_cursor_visible "\033[?25h"   /* Visible cursor. */
 #define vn_cursor_invisible "\033[?25l" /* Invisible cursor. */
+
+// Cross-platform 'wait' function
+#ifdef _WIN32
+#include <windows.h>
+#define vn_wait(x) Sleep((x) * 1000)
+#else
+#include <unistd.h>
+#define vn_wait(x) sleep(x)
+#endif
 
 /* VARIATION TEXT ATTRIBUTE STRUCT */
 /* ------------------------------- */
@@ -54,15 +65,17 @@ char *vn_colorizer(char *color, char base); /* Variation color linker. */
 /* 'vnt': VN_UI_TEXT struct dependency text attribute.*/
 #define vn_print(text, vnt) (vn_printizer(text, vnt.color_fg, vnt.color_bg, vnt.text_style))
 
-/* Variation Code: Escape sequence codizer linker. */
-/* ----------------------------------------------- */
-/* 'screen:clear': Clear the screen.               */
-/* 'screen:save': Save screen.                     */
-/* 'screen:restore': Restore screen.               */
-/* 'cursor:visible': Cursor visiblity true.        */
-/* 'cursor:invisible': Cursor visiblity false.     */
-/* 'cursor:save': Save cursor position.            */
-/* 'cursor:restore': Restore cursor position.      */
+/* Variation Code: Escape sequence codizer linker.            */
+/* ---------------------------------------------------------- */
+/* 'screen:clear': Clear the screen.                          */
+/* 'screen:enable_sync_output': Enable synchronized output.   */
+/* 'screen:disable_sync_output': Disable synchronized output. */
+/* 'screen:save': Save screen.                                */
+/* 'screen:restore': Restore screen.                          */
+/* 'cursor:visible': Cursor visiblity true.                   */
+/* 'cursor:invisible': Cursor visiblity false.                */
+/* 'cursor:save': Save cursor position.                       */
+/* 'cursor:restore': Restore cursor position.                 */
 #define vn_code(code) (vn_codizer(code))
 
 /* Variation Color: Escape sequence colorizer linker. */
@@ -119,10 +132,16 @@ void vn_printizer(char *text, char *color_fg, char *color_bg, char *text_style) 
 void vn_codizer(char *code) {
   if (!strcmp(code, "screen:clear")) {
     printf("%s", vn_clear_screen);
+  } else if (!strcmp(code, "screen:enable_sync_output")) {
+    printf("\x1b[?2026h");
+  } else if (!strcmp(code, "screen:disable_sync_output")) {
+    printf("\x1b[?2026l");
   } else if (!strcmp(code, "screen:save")) {
     printf("\033[?47h");
   } else if (!strcmp(code, "screen:restore")) {
     printf("\033[?47l");
+  } else if (!strcmp(code, "screen:flush")) {
+    fflush(stdout);
   } else if (!strcmp(code, "cursor:visible")) {
     printf("%s", vn_cursor_visible);
   } else if (!strcmp(code, "cursor:invisible")) {
