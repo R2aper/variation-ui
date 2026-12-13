@@ -94,6 +94,13 @@ char *vn_colorizer(char *color, char base); /* Variation color linker. */
 /* [!] Need to free after using. [!] */
 #define vn_color(color, base) (vn_colorizer(color, base))
 
+// Null-terminated string
+typedef struct vn_str {
+  char *data;
+  int len;
+
+} vn_str;
+
 /* FRAME ATTRIBUTES */
 typedef struct VN_UI_FRAME {
   VN_UI_TEXT attr;
@@ -155,6 +162,41 @@ void vn_layout(VN_UI_WIDGET *widget, VN_UI_WIDGET parent, VN_UI_LAYOUT layout);
 
 /* GET TERMNAL HEIGHT AND WIDTH */
 VN_UI_WIDGET get_console_attribute();
+
+/* LIST WIDGET  */
+/*
+ ^  +----------------+
+|  |1               |
+h  |2               |
+|  |3.              |
+|  |...             |
+⌄  +----------------+
+
+   <--------w-------->
+ */
+typedef struct VN_UI_LIST {
+  VN_UI_WIDGET base;
+  VN_UI_TEXT text_attr;
+  VN_UI_LAYOUT layout;
+  VN_UI_FRAME frame;
+
+  vn_str *items;
+  int len;
+
+  int offset;
+
+  VN_UI_TEXT current_text_attr;
+  int current_item;
+
+  // Optional:
+  bool allow_multiple_selection;
+  bool *selected_items; // Same len as items
+  VN_UI_TEXT selected_text_attr;
+
+} VN_UI_LIST;
+
+/* DRAW LIST */
+void vn_list_draw(VN_UI_LIST *l, VN_UI_WIDGET parent);
 
 #endif /* SUMMARY SECTION */
 
@@ -441,6 +483,97 @@ VN_UI_WIDGET get_console_attribute() {
 
   return (VN_UI_WIDGET){.pos_x = 1, .pos_y = 1, .width = w.ws_col, .height = w.ws_row};
 #endif
+}
+
+static int utf8_prefix(const char *s, int cols) {
+  int i = 0;
+  while (s[i] && cols > 0) {
+    i++;
+    while ((s[i] & 0xC0) == 0x80)
+      i++;
+
+    cols--;
+  }
+
+  return i;
+}
+
+static void print_fit(char *s, int max_cols, VN_UI_TEXT attr) {
+  if (max_cols <= 0)
+    return;
+
+  if (s[utf8_prefix(s, max_cols)] == '\0') {
+    vn_print(s, attr);
+    return;
+  }
+
+  char buf[1024];
+  int dots = max_cols < 3 ? max_cols : 3;
+  int n = (int)utf8_prefix(s, max_cols - dots);
+
+  snprintf(buf, sizeof(buf), "%.*s%.*s", n, s, dots, "...");
+
+  vn_print(buf, attr);
+}
+
+/* DRAW LIST */
+void vn_list_draw(VN_UI_LIST *l, VN_UI_WIDGET parent) {
+  if (!l) {
+    fprintf(stderr, "vn_list_draw: Invalid list!\n");
+    return;
+  }
+
+  vn_layout(&l->base, parent, l->layout);
+  if (l->base.width < 2 || l->base.height < 2)
+    return;
+
+  vn_bg(' ', l->text_attr, l->base);
+  vn_framev2(l->frame, l->base);
+
+  int rows = l->base.height - 2;
+  int cols = l->base.width - 2;
+  if (rows <= 0 || cols <= 0 || !l->items)
+    return;
+
+  // Scroll
+  if (l->current_item < l->offset)
+    l->offset = l->current_item;
+  if (l->current_item >= l->offset + rows)
+    l->offset = l->current_item - rows + 1;
+
+  l->offset = MAX(0, MIN(l->offset, l->len - rows));
+
+  for (int row = 0; row < rows && l->offset + row < l->len; row++) {
+    int i = l->offset + row;
+    bool current = i == l->current_item;
+    bool selected = l->allow_multiple_selection && l->selected_items && l->selected_items[i];
+
+    VN_UI_TEXT attr = current ? l->current_text_attr : l->text_attr;
+    if (selected)
+      attr = l->selected_text_attr;
+    if (current)
+      snprintf(attr.text_style, sizeof(attr.text_style), "%s" vn_text_inverse,
+               l->current_text_attr.text_style);
+
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%d. %s", i + 1, l->items[i].data);
+    vn_gotoxy(l->base.pos_x + 1, l->base.pos_y + 1 + row);
+    print_fit(buf, cols, attr);
+  }
+
+  // `^` `v` symbols on frame
+  if (cols >= 2) {
+    int x = l->base.pos_x + l->base.width - 2;
+    if (l->offset > 0) {
+      vn_gotoxy(x, l->base.pos_y);
+      vn_print("^", l->frame.attr);
+    }
+
+    if (l->offset + rows < l->len) {
+      vn_gotoxy(x, l->base.pos_y + l->base.height - 1);
+      vn_print("v", l->frame.attr);
+    }
+  }
 }
 
 #endif /* VN_UI_IMPLEMENTATION */
