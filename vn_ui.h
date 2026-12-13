@@ -94,6 +94,14 @@ char *vn_colorizer(char *color, char base); /* Variation color linker. */
 /* [!] Need to free after using. [!] */
 #define vn_color(color, base) (vn_colorizer(color, base))
 
+/* FRAME ATTRIBUTES */
+typedef struct VN_UI_FRAME {
+  VN_UI_TEXT attr;
+  char vertical_symbol;
+  char horizontal_symbol;
+
+} VN_UI_FRAME;
+
 /* VARIATION USER INTERFACE WIDGET STRUCTURE */
 typedef struct {
   int pos_x;  /* Horizontal position. */
@@ -111,6 +119,9 @@ void vn_bg(char symbol, VN_UI_TEXT vnt, VN_UI_WIDGET vnw);
 /* SET A FRAME AND A COLOR */
 void vn_frame(char vertical_symbol, char horizontal_symbol, VN_UI_TEXT vnt, VN_UI_WIDGET vnw);
 
+#define vn_framev2(frame, vnw)                                                                     \
+  vn_frame((frame).vertical_symbol, (frame).horizontal_symbol, (frame).attr, (vnw))
+
 /* MAKE A LABEL WITH CHANGABLE SIZE, COLOR AND TEXT */
 void vn_label(char *text, VN_UI_TEXT vnt, VN_UI_WIDGET vnw);
 
@@ -121,6 +132,10 @@ void vn_progress(int value, char frame, char complete, char incomplete, VN_UI_TE
 /* POP-UP/NOTIFICATION SCREEN */
 void vn_notif(char *title, char *text, char frame_vertical, char frame_horizontal,
               VN_UI_TEXT vnt_frame, VN_UI_TEXT vnt_title, VN_UI_TEXT vnt_text, VN_UI_WIDGET vnw);
+
+#define vn_notifv2(title, text, frame, vnt_title, vnt_text, vnw)                                   \
+  vn_notif((title), (text), (frame).vertical_symbol, (frame).horizontal_symbol, (frame).attr,      \
+           (vnt_title), (vnt_text), (vnw))
 
 /* LAYOUT OPTIONS */
 typedef enum VN_UI_LAYOUT {
