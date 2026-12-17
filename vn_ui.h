@@ -3,6 +3,8 @@
 #ifndef _VN_UI_H
 #define _VN_UI_H
 
+#include <stdbool.h>
+
 /* ASCII ESCAPE SEQUENCE RESET CODE */
 #define vn_text_reset "\033[0m" /* Use after escape sequences. */
 
@@ -109,13 +111,61 @@ typedef struct VN_UI_FRAME {
 
 } VN_UI_FRAME;
 
-/* VARIATION USER INTERFACE WIDGET STRUCTURE */
-typedef struct {
-  int pos_x;  /* Horizontal position. */
-  int pos_y;  /* Vertical position. */
-  int width;  /* Widget's width. */
-  int height; /* Widget's height. */
-} VN_UI_WIDGET;
+/* LAYOUT OPTIONS                                                              */
+/* Where a widget is anchored inside its parent's content area.                */
+/* LAYOUT_NONE: do not place automatically, 'abs_pos' is used as is.           */
+typedef enum VN_UI_LAYOUT {
+  LAYOUT_CENTER = 0,
+  LAYOUT_BOTTOM_RIGHT,
+  LAYOUT_BOTTOM_LEFT,
+  LAYOUT_TOP_RIGHT,
+  LAYOUT_TOP_LEFT,
+  LAYOUT_NONE,
+
+} VN_UI_LAYOUT;
+
+/* VARIATION USER INTERFACE WIDGET STRUCTURE                                   */
+/* ------------------------------------------------------------------------- */
+/* Every custom widget embeds this struct as its FIRST member:                 */
+/*   typedef struct { VN_UI_WIDGET base; ...own fields... } MY_WIDGET;         */
+/*                                                                             */
+/* Position model (1-based terminal cells, like vn_gotoxy):                    */
+/*   anchor  = corner/center of parent's content area chosen by 'layout'       */
+/*   abs_pos = anchor + rel_pos        (computed by vn_widget_resolve)         */
+/* 'rel_pos' is the user input (offset from the anchor), 'abs_pos' is output.  */
+/* Doubles are rounded to a cell only at draw time (see VN_X / VN_Y).          */
+typedef struct VN_UI_WIDGET VN_UI_WIDGET;
+struct VN_UI_WIDGET {
+  VN_UI_LAYOUT layout;     /* Anchor inside the parent. */
+  VN_UI_TEXT default_attr; /* Default colors/style: background fill and text. */
+  VN_UI_WIDGET *parent;    /* NULL = the terminal is the parent. */
+
+  VN_UI_FRAME frame; /* Used only if 'has_frame'. The frame takes 1 cell on every side, */
+  bool has_frame;    /* the content area (vn_widget_area) shrinks accordingly.          */
+
+  int abs_pos[2]; /* Resolved absolute position: [0] = x, [1] = y. */
+  int rel_pos[2]; /* Offset from the layout anchor: [0] = x, [1] = y. */
+
+  int width;  /* Widget's width (with frame). */
+  int height; /* Widget's height (with frame). */
+};
+
+/* WIDGET AT A FIXED POSITION (LAYOUT_NONE, NO PARENT, NO FRAME) */
+VN_UI_WIDGET vn_widget_rect(int pos_x, int pos_y, int width, int height);
+
+/* GET TERMNAL HEIGHT AND WIDTH */
+VN_UI_WIDGET get_console_attribute();
+
+/* CONTENT AREA OF A WIDGET (without frame, already resolved coordinates) */
+VN_UI_WIDGET vn_widget_area(const VN_UI_WIDGET *w);
+
+/* COMPUTE 'abs_pos' FROM PARENT + 'layout' + 'rel_pos' (parents are resolved first) */
+void vn_widget_resolve(VN_UI_WIDGET *w);
+
+/* RESOLVE + FILL BACKGROUND WITH 'default_attr' + DRAW FRAME.                 */
+/* Returns the content area: draw your own things inside it. This is the       */
+/* only call a custom widget needs to do the common work.                      */
+VN_UI_WIDGET vn_widget_begin(VN_UI_WIDGET *w);
 
 /* DRAW A LINE AS HORIZONTAL OR VERTICAL */
 void vn_line(char symbol, char *format, VN_UI_TEXT vnt, VN_UI_WIDGET vnw);
@@ -144,24 +194,11 @@ void vn_notif(char *title, char *text, char frame_vertical, char frame_horizonta
   vn_notif((title), (text), (frame).vertical_symbol, (frame).horizontal_symbol, (frame).attr,      \
            (vnt_title), (vnt_text), (vnw))
 
-/* LAYOUT OPTIONS */
-typedef enum VN_UI_LAYOUT {
-  LAYOUT_CENTER = 0,
-  LAYOUT_BOTTOM_RIGHT,
-  LAYOUT_BOTTOM_LEFT,
-  LAYOUT_TOP_RIGHT,
-  LAYOUT_TOP_LEFT,
-
-} VN_UI_LAYOUT;
-
-/* GET AREA INSIDE WIDGET */
+/* GET AREA INSIDE WIDGET (always 1 cell border, regardless of has_frame) */
 VN_UI_WIDGET vn_inner(VN_UI_WIDGET w);
 
-/* APPLY LAYOUT TO WIDGET */
-void vn_layout(VN_UI_WIDGET *widget, VN_UI_WIDGET parent, VN_UI_LAYOUT layout);
-
-/* GET TERMNAL HEIGHT AND WIDTH */
-VN_UI_WIDGET get_console_attribute();
+/* APPLY LAYOUT TO WIDGET (compat wrapper: sets parent and resolves) */
+void vn_layout(VN_UI_WIDGET *widget, VN_UI_WIDGET *parent, VN_UI_LAYOUT layout);
 
 /* LIST WIDGET  */
 /*
@@ -176,9 +213,6 @@ h  |2               |
  */
 typedef struct VN_UI_LIST {
   VN_UI_WIDGET base;
-  VN_UI_TEXT text_attr;
-  VN_UI_LAYOUT layout;
-  VN_UI_FRAME frame;
 
   vn_str *items;
   int len;
@@ -196,7 +230,7 @@ typedef struct VN_UI_LIST {
 } VN_UI_LIST;
 
 /* DRAW LIST */
-void vn_list_draw(VN_UI_LIST *l, VN_UI_WIDGET parent);
+void vn_list_draw(VN_UI_LIST *l);
 
 #endif /* SUMMARY SECTION */
 
@@ -204,6 +238,9 @@ void vn_list_draw(VN_UI_LIST *l, VN_UI_WIDGET parent);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/ioctl.h>
+#endif
 
 /* 'vn_print' LINKER */
 void vn_printizer(char *text, char *color_fg, char *color_bg, char *text_style) {
@@ -272,30 +309,178 @@ char *vn_colorizer(char *color, char base) {
       sprintf(rgb, "\033[38;2;%d;%d;%dm", red, green, blue);
     } else if (base == 'b') { /* Background selected */
       sprintf(rgb, "\033[48;2;%d;%d;%dm", red, green, blue);
+    } else {
+      fprintf(stderr, "VN_COLOR: Wrong base value!\n");
+      free(rgb);
+      return NULL;
     }
     return rgb;
-  } else {
-    fprintf(stderr, "VN_COLOR: Wrong color value!\n");
   }
+
+  fprintf(stderr, "VN_COLOR: Wrong color value!\n");
+  return NULL;
 } /* [!] Need to free after using. [!] */
+
+/* ------------------------------ WIDGET CORE ------------------------------ */
+
+/* WIDGET AT A FIXED POSITION */
+VN_UI_WIDGET vn_widget_rect(int pos_x, int pos_y, int width, int height) {
+  VN_UI_WIDGET w;
+  memset(&w, 0, sizeof(w));
+  w.layout = LAYOUT_NONE;
+  w.abs_pos[0] = w.rel_pos[0] = pos_x;
+  w.abs_pos[1] = w.rel_pos[1] = pos_y;
+  w.width = width;
+  w.height = height;
+
+  return w;
+}
+
+/* GET TERMNAL HEIGHT AND WIDTH */
+VN_UI_WIDGET get_console_attribute() {
+#ifdef _WIN32
+  CONSOLE_SCREEN_BUFFER_INFO csbi;
+  GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi);
+
+  return vn_widget_rect(1, 1, csbi.srWindow.Right - csbi.srWindow.Left + 1,
+                        csbi.srWindow.Bottom - csbi.srWindow.Top + 1);
+#else
+  struct winsize w;
+
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == -1 || w.ws_col == 0 || w.ws_row == 0)
+    return vn_widget_rect(1, 1, 80, 24);
+
+  return vn_widget_rect(1, 1, w.ws_col, w.ws_row);
+#endif
+}
+
+/* CONTENT AREA OF A WIDGET */
+VN_UI_WIDGET vn_widget_area(const VN_UI_WIDGET *w) {
+  VN_UI_WIDGET a = *w;
+  a.parent = (VN_UI_WIDGET *)w;
+  a.layout = LAYOUT_NONE;
+  a.has_frame = false;
+  if (w->has_frame) {
+    a.abs_pos[0] += 1;
+    a.abs_pos[1] += 1;
+    a.width = MAX(w->width - 2, 0);
+    a.height = MAX(w->height - 2, 0);
+  }
+  a.rel_pos[0] = a.rel_pos[1] = 0;
+
+  return a;
+}
+
+/* COMPUTE 'abs_pos' */
+void vn_widget_resolve(VN_UI_WIDGET *w) {
+  if (!w) {
+    fprintf(stderr, "vn_widget_resolve: Invalid widget!\n");
+    return;
+  }
+
+  if (w->layout == LAYOUT_NONE)
+    return;
+
+  VN_UI_WIDGET area;
+  if (w->parent) {
+    vn_widget_resolve(w->parent);
+    area = vn_widget_area(w->parent);
+  } else
+    area = get_console_attribute();
+
+  // A Child cannot be larger than a parent
+  w->width = MIN(w->width, area.width);
+  w->height = MIN(w->height, area.height);
+
+  int free_x = area.width - w->width;
+  int free_y = area.height - w->height;
+  int dx = 0, dy = 0;
+
+  switch (w->layout) {
+  case LAYOUT_CENTER:
+    dx = free_x / 2;
+    dy = free_y / 2;
+    break;
+  case LAYOUT_BOTTOM_RIGHT:
+    dx = free_x;
+    dy = free_y;
+    break;
+  case LAYOUT_BOTTOM_LEFT:
+    dy = free_y;
+    break;
+  case LAYOUT_TOP_RIGHT:
+    dx = free_x;
+    break;
+  case LAYOUT_TOP_LEFT:
+  case LAYOUT_NONE:
+    break;
+  }
+
+  w->abs_pos[0] = area.abs_pos[0] + dx + w->rel_pos[0];
+  w->abs_pos[1] = area.abs_pos[1] + dy + w->rel_pos[1];
+}
+
+/* RESOLVE + BACKGROUND + FRAME, RETURNS CONTENT AREA */
+VN_UI_WIDGET vn_widget_begin(VN_UI_WIDGET *w) {
+  vn_widget_resolve(w);
+
+  if (w->width > 0 && w->height > 0) {
+    vn_bg(' ', w->default_attr, *w);
+    if (w->has_frame && w->width >= 2 && w->height >= 2)
+      vn_framev2(w->frame, *w);
+  }
+
+  VN_UI_WIDGET area = vn_widget_area(w);
+  if (w->has_frame && (w->width < 2 || w->height < 2))
+    area.width = area.height = 0;
+  area.default_attr = w->default_attr;
+  return area;
+}
+
+/* GET AREA INSIDE WIDGET */
+VN_UI_WIDGET vn_inner(VN_UI_WIDGET w) {
+  w.abs_pos[0] += 1;
+  w.abs_pos[1] += 1;
+  w.width = MAX(w.width - 2, 0);
+  w.height = MAX(w.height - 2, 0);
+  w.layout = LAYOUT_NONE;
+
+  return w;
+}
+
+/* APPLY LAYOUT TO WIDGET (compat) */
+void vn_layout(VN_UI_WIDGET *widget, VN_UI_WIDGET *parent, VN_UI_LAYOUT layout) {
+  if (!widget) {
+    fprintf(stderr, "vn_layout: Invalid widget!\n");
+    return;
+  }
+
+  widget->parent = parent;
+  widget->layout = layout;
+  vn_widget_resolve(widget);
+}
+
+/* ------------------------------ PRIMITIVES ------------------------------- */
+/* Primitives draw at the widget's current 'abs_pos' and do not resolve.      */
 
 /* DRAW A LINE AS HORIZONTAL OR VERTICAL */
 void vn_line(char symbol, char *format, VN_UI_TEXT vnt, VN_UI_WIDGET vnw) {
-  int i;
+  int i = 0;
+  bool vertical = !strcmp(format, "vertical");
   printf("%s%s%s", vnt.color_fg, vnt.color_bg, vnt.text_style);
 
-  vn_gotoxy(vnw.pos_x, vnw.pos_y);
+  vn_gotoxy(vnw.abs_pos[0], vnw.abs_pos[1]);
   if (!strcmp(format, "horizontal")) {
     i = vnw.width;
-  } else if (!strcmp(format, "vertical")) {
+  } else if (vertical) {
     i = vnw.height;
   }
 
   while (i > 0) {
     printf("%c", symbol);
     i -= 1;
-    if (!strcmp(format, "vertical"))
-      vn_gotoxy(vnw.pos_x, vnw.pos_y + i);
+    if (vertical)
+      vn_gotoxy(vnw.abs_pos[0], vnw.abs_pos[1] + i);
   }
   printf("%s", vn_text_reset);
 }
@@ -305,37 +490,38 @@ void vn_bg(char symbol, VN_UI_TEXT vnt, VN_UI_WIDGET vnw) {
   int i = vnw.height;
   while (i > 0) {
     vn_line(symbol, "horizontal", vnt, vnw);
-    vnw.pos_y += 1;
+    vnw.abs_pos[1] += 1;
     i -= 1;
   }
 }
 
 /* SET A FRAME AND A COLOR */
 void vn_frame(char vertical_symbol, char horizontal_symbol, VN_UI_TEXT vnt, VN_UI_WIDGET vnw) {
-  VN_UI_WIDGET vnw_copy = {vnw.pos_x, vnw.pos_y, vnw.width, vnw.height};
+  VN_UI_WIDGET vnw_copy = vnw;
 
   vn_line(horizontal_symbol, "horizontal", vnt, vnw_copy); /* Top line. */
-  vnw_copy.pos_y += vnw_copy.height - 1;                   /* Vertical position change. */
+  vnw_copy.abs_pos[1] += vnw_copy.height - 1;              /* Vertical position change. */
   vn_line(horizontal_symbol, "horizontal", vnt, vnw_copy); /* Bottom line. */
-  vnw_copy.pos_y -= vnw_copy.height - 1;                   /* Vertical position reverse. */
+  vnw_copy.abs_pos[1] -= vnw_copy.height - 1;              /* Vertical position reverse. */
 
   vn_line(vertical_symbol, "vertical", vnt, vnw_copy); /* Left line. */
-  vnw_copy.pos_x += vnw_copy.width - 1;                /* Horizontal position change. */
+  vnw_copy.abs_pos[0] += vnw_copy.width - 1;           /* Horizontal position change. */
   vn_line(vertical_symbol, "vertical", vnt, vnw_copy); /* Right line. */
 }
 
 /* MAKE A LABEL WITH CHANGABLE SIZE, COLOR AND TEXT */
 void vn_label(char *text, VN_UI_TEXT vnt, VN_UI_WIDGET vnw) {
+  const int px = vnw.abs_pos[0], py = vnw.abs_pos[1];
   vn_bg(' ', vnt, vnw);
-  vn_gotoxy(vnw.pos_x, vnw.pos_y);
+  vn_gotoxy(px, py);
 
-  if (strlen(text) > vnw.width) { /* IF 'text' LONGER THAN THE 'width' */
+  if ((int)strlen(text) > vnw.width) { /* IF 'text' LONGER THAN THE 'width' */
     int x = 0, y = 0, z = 0, i = 0;
     printf("%s%s%s", vnt.color_fg, vnt.color_bg,
-           vnt.text_style);    /* SET COLOR TO 'fg_color' AND 'bg_color', SET TEXT
-                                  STYLE TO 'text_style' */
-    while (strlen(text) > x) { /* LOOP TILL 'text' NOT OVER */
-      if (z == vnw.width) {    /* IF PRINTED 'text' CHAR REACHED THE 'width' */
+           vnt.text_style);         /* SET COLOR TO 'fg_color' AND 'bg_color', SET TEXT
+                                       STYLE TO 'text_style' */
+    while ((int)strlen(text) > x) { /* LOOP TILL 'text' NOT OVER */
+      if (z == vnw.width) {         /* IF PRINTED 'text' CHAR REACHED THE 'width' */
         i += 1;
         y += 1;
 
@@ -346,23 +532,21 @@ void vn_label(char *text, VN_UI_TEXT vnt, VN_UI_WIDGET vnw) {
             if (text[z] != ' ') { /* IF 'text' REACHED TO SPACE */
               space_pos += 1;
               z -= 1;
-              vn_gotoxy(vnw.pos_x + vnw.width - space_pos,
-                        vnw.pos_y + y - 1); /* GO TO HALF PRINTED WORD */
-              printf(" ");                  /* FILL WITH SPACE HALF PRINTED WORD */
-            } else {                        /* IF 'text' NOT REACHED TO SPACE */
+              vn_gotoxy(px + vnw.width - space_pos, py + y - 1); /* GO TO HALF PRINTED WORD */
+              printf(" "); /* FILL WITH SPACE HALF PRINTED WORD */
+            } else {       /* IF 'text' NOT REACHED TO SPACE */
               x -= space_pos - 1;
               break;
             }
           }
         }
 
-        vn_gotoxy(vnw.pos_x, vnw.pos_y + y); /* GO TO NEW LINE */
+        vn_gotoxy(px, py + y); /* GO TO NEW LINE */
         z = 0;
       }
-      if (i == vnw.height) { /* IF 'text' RECHED TO 'height' */
-        vn_gotoxy(vnw.pos_x + vnw.width - 3,
-                  vnw.pos_y + vnw.height - 1); /* GO TO LAST LINE AND GO TO 'width'-3 */
-        printf("...");                         /* FILL WITH '...' */
+      if (i == vnw.height) {                                /* IF 'text' RECHED TO 'height' */
+        vn_gotoxy(px + vnw.width - 3, py + vnw.height - 1); /* GO TO LAST LINE AND 'width'-3 */
+        printf("...");                                      /* FILL WITH '...' */
         break;
       }
 
@@ -384,8 +568,8 @@ If 'value' is 5 and 'vnw.width' is 10, then progress bar is %50 completed. */
 void vn_progress(int value, char frame, char complete, char incomplete, VN_UI_TEXT vnt,
                  VN_UI_WIDGET vnw) {
   int x = 0, y = 0;
-  while (vnw.height > y) {               /* COLUMN */
-    vn_gotoxy(vnw.pos_x, vnw.pos_y + y); /* GO TO START POSITION */
+  while (vnw.height > y) {                         /* COLUMN */
+    vn_gotoxy(vnw.abs_pos[0], vnw.abs_pos[1] + y); /* GO TO START POSITION */
     printf("%s%s%s%c", vnt.color_fg, vnt.color_bg, vnt.text_style,
            frame);      /* PROGRESS BAR STARTING SYMBOL */
     while (value > x) { /* COMPLETED PROGRESS SECTION */
@@ -402,88 +586,25 @@ void vn_progress(int value, char frame, char complete, char incomplete, VN_UI_TE
   }
 }
 
-/* GET AREA INSIDE WIDGET */
-VN_UI_WIDGET vn_inner(VN_UI_WIDGET w) {
-  return (VN_UI_WIDGET){.pos_x = w.pos_x + 1,
-                        .pos_y = w.pos_y + 1,
-                        .width = MAX(w.width - 2, 0),
-                        .height = MAX(w.height - 2, 0)};
-}
-
-/* APPLY LAYOUT TO WIDGET */
-void vn_layout(VN_UI_WIDGET *widget, VN_UI_WIDGET parent, VN_UI_LAYOUT layout) {
-  if (!widget) {
-    fprintf(stderr, "vn_layout: Invalid widget!\n");
-    return;
-  }
-
-  // A Child cannot be lagrer than a parent
-  widget->width = MIN(widget->width, parent.width);
-  widget->height = MIN(widget->height, parent.height);
-
-  int free_x = parent.width - widget->width;
-  int free_y = parent.height - widget->height;
-  int dx = 0, dy = 0;
-
-  switch (layout) {
-  case LAYOUT_CENTER:
-    dx = free_x / 2;
-    dy = free_y / 2;
-    break;
-  case LAYOUT_BOTTOM_RIGHT:
-    dx = free_x;
-    dy = free_y;
-    break;
-  case LAYOUT_BOTTOM_LEFT:
-    dy = free_y;
-    break;
-  case LAYOUT_TOP_RIGHT:
-    dx = free_x;
-    break;
-  case LAYOUT_TOP_LEFT:
-    break;
-  }
-
-  widget->pos_x = parent.pos_x + dx;
-  widget->pos_y = parent.pos_y + dy;
-}
-
 /* POP-UP/NOTIFICATION SCREEN */
 void vn_notif(char *title, char *text, char frame_vertical, char frame_horizontal,
               VN_UI_TEXT vnt_frame, VN_UI_TEXT vnt_title, VN_UI_TEXT vnt_text, VN_UI_WIDGET vnw) {
   vn_bg(' ', vnt_text, vnw);
   vn_frame(frame_vertical, frame_horizontal, vnt_frame, vnw);
 
-  vn_gotoxy(vnw.pos_x + vnw.width / 2 - strlen(title) / 2, vnw.pos_y + 1); /* TITLE POSITION */
+  vn_gotoxy(vnw.abs_pos[0] + vnw.width / 2 - (int)strlen(title) / 2,
+            vnw.abs_pos[1] + 1); /* TITLE POSITION */
   vn_printf(title, vnt_title.color_fg, vnt_title.color_bg, vnt_title.text_style);
 
-  VN_UI_WIDGET vnw_changed;
-  vnw_changed.pos_x = vnw.pos_x + 2;
-  vnw_changed.pos_y = vnw.pos_y + 2;
+  VN_UI_WIDGET vnw_changed = vnw;
+  vnw_changed.abs_pos[0] += 2;
+  vnw_changed.abs_pos[1] += 2;
   vnw_changed.width = vnw.width - 3;
   vnw_changed.height = vnw.height - 3;
   vn_label(text, vnt_text, vnw_changed); /* TEXT */
 }
 
-/* GET TERMNAL HEIGHT AND WIDTH */
-VN_UI_WIDGET get_console_attribute() {
-#ifdef _WIN32
-  CONSOLE_SCREEN_BUFFER_INFO csbi;
-  GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi);
-
-  return (VN_UI_WIDGET){.pos_x = 1,
-                        .pos_y = 1,
-                        .width = csbi.srWindow.Right - csbi.srWindow.Left + 1,
-                        .height = csbi.srWindow.Bottom - csbi.srWindow.Top + 1};
-#else
-  struct winsize w;
-
-  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == -1)
-    return (VN_UI_WIDGET){.pos_x = 1, .pos_y = 1, .width = 80, .height = 24};
-
-  return (VN_UI_WIDGET){.pos_x = 1, .pos_y = 1, .width = w.ws_col, .height = w.ws_row};
-#endif
-}
+/* -------------------------------- LIST ----------------------------------- */
 
 static int utf8_prefix(const char *s, int cols) {
   int i = 0;
@@ -517,21 +638,16 @@ static void print_fit(char *s, int max_cols, VN_UI_TEXT attr) {
 }
 
 /* DRAW LIST */
-void vn_list_draw(VN_UI_LIST *l, VN_UI_WIDGET parent) {
+void vn_list_draw(VN_UI_LIST *l) {
   if (!l) {
     fprintf(stderr, "vn_list_draw: Invalid list!\n");
     return;
   }
 
-  vn_layout(&l->base, parent, l->layout);
-  if (l->base.width < 2 || l->base.height < 2)
-    return;
+  VN_UI_WIDGET content = vn_widget_begin(&l->base); /* resolve + bg + frame */
 
-  vn_bg(' ', l->text_attr, l->base);
-  vn_framev2(l->frame, l->base);
-
-  int rows = l->base.height - 2;
-  int cols = l->base.width - 2;
+  int rows = content.height;
+  int cols = content.width;
   if (rows <= 0 || cols <= 0 || !l->items)
     return;
 
@@ -548,7 +664,7 @@ void vn_list_draw(VN_UI_LIST *l, VN_UI_WIDGET parent) {
     bool current = i == l->current_item;
     bool selected = l->allow_multiple_selection && l->selected_items && l->selected_items[i];
 
-    VN_UI_TEXT attr = current ? l->current_text_attr : l->text_attr;
+    VN_UI_TEXT attr = current ? l->current_text_attr : l->base.default_attr;
     if (selected)
       attr = l->selected_text_attr;
     if (current)
@@ -557,21 +673,21 @@ void vn_list_draw(VN_UI_LIST *l, VN_UI_WIDGET parent) {
 
     char buf[1024];
     snprintf(buf, sizeof(buf), "%d. %s", i + 1, l->items[i].data);
-    vn_gotoxy(l->base.pos_x + 1, l->base.pos_y + 1 + row);
+    vn_gotoxy(content.abs_pos[0], content.abs_pos[1] + row);
     print_fit(buf, cols, attr);
   }
 
   // `^` `v` symbols on frame
-  if (cols >= 2) {
-    int x = l->base.pos_x + l->base.width - 2;
+  if (l->base.has_frame && cols >= 2) {
+    int x = l->base.abs_pos[0] + l->base.width - 2;
     if (l->offset > 0) {
-      vn_gotoxy(x, l->base.pos_y);
-      vn_print("^", l->frame.attr);
+      vn_gotoxy(x, l->base.abs_pos[1]);
+      vn_print("^", l->base.frame.attr);
     }
 
     if (l->offset + rows < l->len) {
-      vn_gotoxy(x, l->base.pos_y + l->base.height - 1);
-      vn_print("v", l->frame.attr);
+      vn_gotoxy(x, l->base.abs_pos[1] + l->base.height - 1);
+      vn_print("v", l->base.frame.attr);
     }
   }
 }
