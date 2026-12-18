@@ -227,6 +227,9 @@ typedef struct VN_UI_LIST {
   bool *selected_items; // Same len as items
   VN_UI_TEXT selected_text_attr;
 
+  bool show_help;
+  char *help_msg;
+
 } VN_UI_LIST;
 
 /* DRAW LIST */
@@ -650,6 +653,11 @@ void vn_list_draw(VN_UI_LIST *l) {
   int cols = content.width;
   if (rows <= 0 || cols <= 0 || !l->items)
     return;
+
+  if (l->show_help && l->help_msg) {
+    vn_gotoxy(content.abs_pos[0], content.abs_pos[1] + content.height - 1);
+    print_fit((char *)l->help_msg, cols, l->base.default_attr);
+  }
 
   // Scroll
   if (l->current_item < l->offset)
